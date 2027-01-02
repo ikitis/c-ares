@@ -42,8 +42,8 @@ struct ares_htable {
   ares_htable_bucket_free_t bucket_free;
   ares_htable_key_eq_t      key_eq;
   unsigned int              seed;
-  /*! SipHash key, unused if there is a hash callback */
-  unsigned char             secret[ARES_HTABLE_SIPHASH_KEY_LEN];
+  /*! Unused if there is a hash callback */
+  ares_htable_secret_t      secret;
   unsigned int              size;
   size_t                    num_keys;
   size_t                    num_collisions;
@@ -51,12 +51,13 @@ struct ares_htable {
    *       hash collisions we would have O(log n) worst case insert and search
    *       performance.  (We'd also need to make key_eq into a key_cmp to
    *       support sort).  That said, tables whose string keys may be chosen by
-   *       someone else are hashed with SipHash and a secret key.  That makes it
-   *       infeasible to pick strings that collide, but only if the key comes
-   *       from a real random source.  If ares_rand had to fall back to RC4, the
-   *       key may be guessable.  All other tables only have a weak seed, but
-   *       their keys aren't chosen by someone else.  ares_slist_t is heavier
-   *       weight, so I think using ares_llist_t is an overall win. */
+   *       someone else are hashed with SipHash and a secret.  An attacker who
+   *       doesn't know it can't predict which strings collide.  That depends on
+   *       the secret coming from a real random source.  If ares_rand had to
+   *       fall back to RC4, the secret may be guessable.  All other tables only
+   *       have a weak seed, but their keys aren't chosen by someone else.
+   *       ares_slist_t is heavier weight, so I think using ares_llist_t is an
+   *       overall win. */
   ares_llist_t            **buckets;
 };
 
@@ -71,7 +72,7 @@ static unsigned int ares_htable_generate_seed(ares_htable_t *htable)
 
   /* Mix stack address, heap address, and time to generate a random seed, it
    * doesn't have to be super secure, just quick.  Tables whose keys may be
-   * chosen by someone else need ares_htable_create_str() instead. */
+   * chosen by someone else need ares_htable_create_keyed() instead. */
   seed ^= (unsigned int)((size_t)htable & 0xFFFFFFFF);
   seed ^= (unsigned int)((size_t)&seed & 0xFFFFFFFF);
   seed ^= (unsigned int)(((ares_uint64_t)t) & 0xFFFFFFFF);
@@ -80,33 +81,36 @@ static unsigned int ares_htable_generate_seed(ares_htable_t *htable)
 }
 
 #ifndef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
-/* XOR the low len bytes of val into secret, which has room for them */
-static void ares_htable_secret_mix(unsigned char *secret, ares_uint64_t val,
-                                   size_t len)
+/* XOR the low len bytes of val into the secret, starting at offset.
+ * The caller makes sure that they fit. */
+static void ares_htable_secret_mix(ares_htable_secret_t *secret, size_t offset,
+                                   ares_uint64_t val, size_t len)
 {
   size_t i;
 
   for (i = 0; i < len; i++) {
-    secret[i] ^= (unsigned char)((val >> (8 * i)) & 0xFF);
+    secret->bytes[offset + i] ^= (unsigned char)((val >> (8 * i)) & 0xFF);
   }
 }
 #endif
 
-/* Derive the secret of a table from the key of its channel, by XORing in the
+/* Derive the secret of a table from the secret of its channel, by XORing in the
  * same values that ares_htable_generate_seed() uses.  Each goes to bytes of its
  * own, so that they can't cancel each other out: the table address to the first
  * 8 (the upper 4 are zero on 32-bit systems), then 4 of the stack address and 4
  * of the time.  They aren't secret, they only make the tables differ. */
-static void ares_htable_generate_secret(ares_htable_t       *htable,
-                                        const unsigned char *key)
+static void ares_htable_generate_secret(ares_htable_t              *htable,
+                                        const ares_htable_secret_t *secret)
 {
-  memcpy(htable->secret, key, sizeof(htable->secret));
+  htable->secret = *secret;
 
 #ifndef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
   /* Secret needs to be static for fuzzing */
-  ares_htable_secret_mix(htable->secret, (ares_uint64_t)((size_t)htable), 8);
-  ares_htable_secret_mix(htable->secret + 8, (ares_uint64_t)((size_t)&key), 4);
-  ares_htable_secret_mix(htable->secret + 12, (ares_uint64_t)time(NULL), 4);
+  ares_htable_secret_mix(&htable->secret, 0, (ares_uint64_t)((size_t)htable),
+                         8);
+  ares_htable_secret_mix(&htable->secret, 8, (ares_uint64_t)((size_t)&secret),
+                         4);
+  ares_htable_secret_mix(&htable->secret, 12, (ares_uint64_t)time(NULL), 4);
 #endif
 }
 
@@ -200,14 +204,14 @@ ares_htable_t *ares_htable_create(ares_htable_hashfunc_t    hash_func,
   return htable;
 }
 
-ares_htable_t *ares_htable_create_str(ares_htable_bucket_key_t  bucket_key,
-                                      ares_htable_bucket_free_t bucket_free,
-                                      ares_htable_key_eq_t      key_eq,
-                                      const unsigned char      *key)
+ares_htable_t *ares_htable_create_keyed(ares_htable_bucket_key_t    bucket_key,
+                                        ares_htable_bucket_free_t   bucket_free,
+                                        ares_htable_key_eq_t        key_eq,
+                                        const ares_htable_secret_t *secret)
 {
   ares_htable_t *htable;
 
-  if (key == NULL) {
+  if (secret == NULL) {
     return NULL;
   }
 
@@ -216,7 +220,7 @@ ares_htable_t *ares_htable_create_str(ares_htable_bucket_key_t  bucket_key,
     return NULL;
   }
 
-  ares_htable_generate_secret(htable, key);
+  ares_htable_generate_secret(htable, secret);
   return htable;
 }
 
@@ -267,7 +271,7 @@ static unsigned int ares_htable_idx(const ares_htable_t *htable,
     hv = htable->hash(key, htable->seed);
   } else {
     hv = (unsigned int)(ares_htable_hash_siphash_casecmp(key, ares_strlen(key),
-                                                         htable->secret) &
+                                                         &htable->secret) &
                         0xFFFFFFFF);
   }
 
@@ -575,9 +579,9 @@ unsigned int ares_htable_hash_FNV1a_casecmp(const unsigned char *key,
   } while (0)
 
 /* Case insensitive version, meant for ASCII strings */
-ares_uint64_t ares_htable_hash_siphash_casecmp(const unsigned char *key,
-                                               size_t               key_len,
-                                               const unsigned char *secret)
+ares_uint64_t
+  ares_htable_hash_siphash_casecmp(const unsigned char *key, size_t key_len,
+                                   const ares_htable_secret_t *secret)
 {
   ares_uint64_t k0 = 0;
   ares_uint64_t k1 = 0;
@@ -591,8 +595,8 @@ ares_uint64_t ares_htable_hash_siphash_casecmp(const unsigned char *key,
   /* SipHash reads all words as little endian.  Put them together from single
    * bytes, so that the byte order and alignment of the system don't matter. */
   for (i = 0; i < 8; i++) {
-    k0 |= (ares_uint64_t)secret[i] << (8 * i);
-    k1 |= (ares_uint64_t)secret[i + 8] << (8 * i);
+    k0 |= (ares_uint64_t)secret->bytes[i] << (8 * i);
+    k1 |= (ares_uint64_t)secret->bytes[i + 8] << (8 * i);
   }
 
   v0 = k0 ^ SIPHASH_CONST(0x736f6d65U, 0x70736575U);

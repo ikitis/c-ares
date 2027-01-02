@@ -26,6 +26,7 @@
 #ifndef __ARES__HTABLE_H
 #define __ARES__HTABLE_H
 
+#include "ares_htable_secret.h"
 #include "util/ares_math.h"
 
 /*! \addtogroup ares_htable Base HashTable Data Structure
@@ -113,15 +114,14 @@ ares_htable_t *ares_htable_create(ares_htable_hashfunc_t    hash_func,
  *  \param[in] bucket_free Required. Callback to free bucket.
  *  \param[in] key_eq      Required. Callback to check for key equality.  Must
  *                         ignore the case of ASCII letters.
- *  \param[in] key         Required. Secret key, ARES_HTABLE_SIPHASH_KEY_LEN
- *                         bytes, normally the htable_key of the channel.  It is
- *                         copied, and varied for each table.
+ *  \param[in] secret      Required. Secret, normally the htable_secret of the
+ *                         channel.  It is copied, and varied for each table.
  *  \return initialized hashtable.  NULL if out of memory or misuse.
  */
-ares_htable_t *ares_htable_create_str(ares_htable_bucket_key_t  bucket_key,
-                                      ares_htable_bucket_free_t bucket_free,
-                                      ares_htable_key_eq_t      key_eq,
-                                      const unsigned char      *key);
+ares_htable_t *ares_htable_create_keyed(ares_htable_bucket_key_t    bucket_key,
+                                        ares_htable_bucket_free_t   bucket_free,
+                                        ares_htable_key_eq_t        key_eq,
+                                        const ares_htable_secret_t *secret);
 
 /*! Count of keys from initialized hashtable
  *
@@ -190,21 +190,19 @@ unsigned int ares_htable_hash_FNV1a(const unsigned char *key, size_t key_len,
 unsigned int ares_htable_hash_FNV1a_casecmp(const unsigned char *key,
                                             size_t key_len, unsigned int seed);
 
-/*! Length in bytes of the secret key for ares_htable_hash_siphash_casecmp() */
-#define ARES_HTABLE_SIPHASH_KEY_LEN 16
-
 /*! SipHash-2-4, but converts all characters to lowercase before hashing to
- *  make the hash case-insensitive.  Used by ares_htable_create_str().  Without
- *  knowing the secret key it is not feasible to find strings that collide.
+ *  make the hash case-insensitive.  Used by ares_htable_create_keyed().
+ *  Without the secret key an attacker can't predict which strings collide, so
+ *  they can't choose colliding keys in advance.
  *
  *  \param[in] key      pointer to key
  *  \param[in] key_len  Length of key
- *  \param[in] secret   Secret key, ARES_HTABLE_SIPHASH_KEY_LEN bytes
+ *  \param[in] secret   Secret to hash with
  *  \return 64-bit hash value, the same on little and big endian systems
  */
-ares_uint64_t ares_htable_hash_siphash_casecmp(const unsigned char *key,
-                                               size_t               key_len,
-                                               const unsigned char *secret);
+ares_uint64_t
+  ares_htable_hash_siphash_casecmp(const unsigned char *key, size_t key_len,
+                                   const ares_htable_secret_t *secret);
 
 /*! @} */
 

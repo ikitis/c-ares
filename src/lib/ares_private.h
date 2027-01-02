@@ -249,10 +249,10 @@ struct ares_channeldata {
    */
   ares_rand_state     *rand_state;
 
-  /*! Secret key for ares_htable_strvp_create_keyed().  Drawn once from
+  /*! Secret for ares_htable_strvp_create_keyed().  Drawn once from
    *  rand_state by ares_init_options() and never changed after that, so reading
    *  it needs no lock. */
-  unsigned char        htable_key[ARES_HTABLE_SIPHASH_KEY_LEN];
+  ares_htable_secret_t htable_secret;
 
   /* All active queries in a single list */
   ares_llist_t        *all_queries;
@@ -1168,15 +1168,15 @@ void ares_qcache_destroy(ares_qcache_t *cache);
 /*! Create the query cache.
  *
  *  \param[in]  rand_state  Random state of the channel
- *  \param[in]  htable_key  Secret key of the channel for its hash tables
+ *  \param[in]  secret      Secret of the channel for its hash tables
  *  \param[in]  max_ttl     Maximum time to keep an entry, in seconds
  *  \param[out] cache_out   The new cache, or NULL on failure
  *  \return ARES_SUCCESS, or ARES_ENOMEM if out of memory
  */
-ares_status_t ares_qcache_create(ares_rand_state     *rand_state,
-                                 const unsigned char *htable_key,
-                                 unsigned int         max_ttl,
-                                 ares_qcache_t      **cache_out);
+ares_status_t ares_qcache_create(ares_rand_state            *rand_state,
+                                 const ares_htable_secret_t *secret,
+                                 unsigned int                max_ttl,
+                                 ares_qcache_t             **cache_out);
 void ares_qcache_flush(ares_qcache_t *cache);
 /*! Derive the query cache key for a request.  Caller owns the result.
  *

@@ -1574,7 +1574,7 @@ TEST_F(LibraryTest, DNSParseQuestion)
 
 TEST_F(LibraryTest, HtableMisuse) {
   EXPECT_EQ(NULL, ares_htable_create(NULL, NULL, NULL, NULL));
-  EXPECT_EQ(NULL, ares_htable_create_str(NULL, NULL, NULL, NULL));
+  EXPECT_EQ(NULL, ares_htable_create_keyed(NULL, NULL, NULL, NULL));
   EXPECT_EQ(ARES_FALSE, ares_htable_insert(NULL, NULL));
   EXPECT_EQ(NULL, ares_htable_get(NULL, NULL));
   EXPECT_EQ(ARES_FALSE, ares_htable_remove(NULL, NULL));
@@ -1612,22 +1612,22 @@ TEST_F(LibraryTest, HtableSipHashVectors)
     0x6ca4ecb15c5f91e1ULL, 0x9f626da15c9625f3ULL, 0xe51b38608ef25f57ULL,
     0x958a324ceb064572ULL
   };
-  unsigned char secret[ARES_HTABLE_SIPHASH_KEY_LEN];
-  unsigned char msg[64];
+  ares_htable_secret_t secret;
+  unsigned char        msg[64];
 
-  for (size_t i = 0; i < sizeof(secret); i++) {
-    secret[i] = (unsigned char)i;
+  for (size_t i = 0; i < sizeof(secret.bytes); i++) {
+    secret.bytes[i] = (unsigned char)i;
   }
   for (size_t i = 0; i < 64; i++) {
     msg[i] = (unsigned char)i;
-    EXPECT_EQ(vectors[i], ares_htable_hash_siphash_casecmp(msg, i, secret))
+    EXPECT_EQ(vectors[i], ares_htable_hash_siphash_casecmp(msg, i, &secret))
       << i;
   }
 
   EXPECT_EQ(ares_htable_hash_siphash_casecmp(
-              (const unsigned char *)"wWw.ExAmPlE", 11, secret),
+              (const unsigned char *)"wWw.ExAmPlE", 11, &secret),
             ares_htable_hash_siphash_casecmp(
-              (const unsigned char *)"www.example", 11, secret));
+              (const unsigned char *)"www.example", 11, &secret));
 }
 
 TEST_F(LibraryTest, URISetEmptyPath)
@@ -9739,8 +9739,8 @@ TEST_F(LibraryTest, HtableStrvp) {
   ares_htable_strvp_destroy(h);
 }
 
-static const unsigned char kHtableKey[ARES_HTABLE_SIPHASH_KEY_LEN] = {
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+static const ares_htable_secret_t kHtableSecret = {
+  { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }
 };
 
 /* FNV-1a over lower case, the hash of tables without a secret key */
@@ -9807,7 +9807,7 @@ TEST_F(LibraryTest, HtableStrvpFixedNamesDontCollide)
   EXPECT_LT((size_t)1,
             MinBucketsForFnvLists([](const std::vector<std::string> &names) {
               ares_htable_strvp_t *h =
-                ares_htable_strvp_create_keyed(NULL, kHtableKey);
+                ares_htable_strvp_create_keyed(NULL, &kHtableSecret);
               size_t used = CountBuckets(names, [h](const std::string &name) {
                 EXPECT_TRUE(ares_htable_strvp_insert(h, name.c_str(), h));
               });
@@ -9855,7 +9855,7 @@ static std::vector<const void *> BucketOrder(ares_htable_t            *h,
   return order;
 }
 
-TEST_F(LibraryTest, HtableStrTablesWithOneKeyDiffer)
+TEST_F(LibraryTest, HtableStrTablesWithOneSecretDiffer)
 {
   ares_htable_t           *h1;
   ares_htable_t           *h2;
@@ -9866,10 +9866,10 @@ TEST_F(LibraryTest, HtableStrTablesWithOneKeyDiffer)
   }
 
   /* Both exist at the same time, so that their addresses differ */
-  h1 = ares_htable_create_str(StrBucketKey, StrBucketFree, StrKeyEq,
-                              kHtableKey);
-  h2 = ares_htable_create_str(StrBucketKey, StrBucketFree, StrKeyEq,
-                              kHtableKey);
+  h1 = ares_htable_create_keyed(StrBucketKey, StrBucketFree, StrKeyEq,
+                                &kHtableSecret);
+  h2 = ares_htable_create_keyed(StrBucketKey, StrBucketFree, StrKeyEq,
+                                &kHtableSecret);
   ASSERT_NE(nullptr, h1);
   ASSERT_NE(nullptr, h2);
   EXPECT_NE(BucketOrder(h1, names), BucketOrder(h2, names));
@@ -9879,24 +9879,25 @@ TEST_F(LibraryTest, HtableStrTablesWithOneKeyDiffer)
 
 TEST_F(LibraryTest, HtableStrMisuse)
 {
-  EXPECT_EQ(nullptr, ares_htable_create_str(NULL, StrBucketFree, StrKeyEq,
-                                            kHtableKey));
-  EXPECT_EQ(nullptr, ares_htable_create_str(StrBucketKey, StrBucketFree,
-                                            StrKeyEq, NULL));
+  EXPECT_EQ(nullptr, ares_htable_create_keyed(NULL, StrBucketFree, StrKeyEq,
+                                              &kHtableSecret));
+  EXPECT_EQ(nullptr, ares_htable_create_keyed(StrBucketKey, StrBucketFree,
+                                              StrKeyEq, NULL));
 }
 
-/* Each channel draws a key of its own when it is created, and keeps it */
-TEST_F(LibraryTest, ChannelHtableKey)
+/* Each channel draws a secret of its own when it is created, and keeps it */
+TEST_F(LibraryTest, ChannelHtableSecret)
 {
-  ares_channel_t *channel = nullptr;
-  ares_channel_t *other   = nullptr;
-  unsigned char   key[sizeof(channel->htable_key)];
-  bool            pending = true;
+  ares_channel_t      *channel = nullptr;
+  ares_channel_t      *other   = nullptr;
+  ares_htable_secret_t secret;
+  bool                 pending = true;
 
   ASSERT_EQ(ARES_SUCCESS, ares_init(&channel));
   ASSERT_EQ(ARES_SUCCESS, ares_init(&other));
-  EXPECT_NE(0, memcmp(channel->htable_key, other->htable_key, sizeof(key)));
-  memcpy(key, channel->htable_key, sizeof(key));
+  EXPECT_NE(0, memcmp(&channel->htable_secret, &other->htable_secret,
+                      sizeof(secret)));
+  secret = channel->htable_secret;
 
   EXPECT_EQ(ARES_SUCCESS, ares_reinit(channel));
   for (size_t i = 0; i < 500 && pending; i++) {
@@ -9906,17 +9907,17 @@ TEST_F(LibraryTest, ChannelHtableKey)
     ares_channel_unlock(channel);
   }
   EXPECT_FALSE(pending);
-  EXPECT_EQ(0, memcmp(key, channel->htable_key, sizeof(key)));
+  EXPECT_EQ(0, memcmp(&secret, &channel->htable_secret, sizeof(secret)));
 
   EXPECT_EQ(ARES_SUCCESS, ares_reinit_after_restore(channel));
-  EXPECT_EQ(0, memcmp(key, channel->htable_key, sizeof(key)));
+  EXPECT_EQ(0, memcmp(&secret, &channel->htable_secret, sizeof(secret)));
 
   ares_destroy(channel);
   ares_destroy(other);
 }
 #endif /* !CARES_SYMBOL_HIDING */
 
-TEST_F(LibraryTest, HtableStrvpKeyedNeedsKey)
+TEST_F(LibraryTest, HtableStrvpKeyedNeedsSecret)
 {
   EXPECT_EQ(nullptr, ares_htable_strvp_create_keyed(NULL, NULL));
 }
@@ -9966,7 +9967,8 @@ static void CheckStringKeysIgnoreCase(ares_htable_strvp_t *s)
 TEST_F(LibraryTest, HtableStringKeysIgnoreCase)
 {
   CheckStringKeysIgnoreCase(ares_htable_strvp_create(NULL));
-  CheckStringKeysIgnoreCase(ares_htable_strvp_create_keyed(NULL, kHtableKey));
+  CheckStringKeysIgnoreCase(
+    ares_htable_strvp_create_keyed(NULL, &kHtableSecret));
 }
 
 TEST_F(LibraryTest, HtableDict) {

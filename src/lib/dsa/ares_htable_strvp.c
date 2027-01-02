@@ -77,21 +77,22 @@ static ares_bool_t key_eq(const void *key1, const void *key2)
   return ares_strcaseeq(key1, key2);
 }
 
-/* Without a key, the table has the hash and the weak seed of ares_htable */
+/* Without a secret, the table has the hash and the weak seed of ares_htable */
 static ares_htable_strvp_t *
   ares_htable_strvp_create_int(ares_htable_strvp_val_free_t val_free,
-                               const unsigned char         *key)
+                               const ares_htable_secret_t  *secret)
 {
   ares_htable_strvp_t *htable = ares_malloc(sizeof(*htable));
   if (htable == NULL) {
     goto fail;
   }
 
-  if (key == NULL) {
+  if (secret == NULL) {
     htable->hash =
       ares_htable_create(hash_func, bucket_key, bucket_free, key_eq);
   } else {
-    htable->hash = ares_htable_create_str(bucket_key, bucket_free, key_eq, key);
+    htable->hash =
+      ares_htable_create_keyed(bucket_key, bucket_free, key_eq, secret);
   }
   if (htable->hash == NULL) {
     goto fail;
@@ -117,12 +118,12 @@ ares_htable_strvp_t *
 
 ares_htable_strvp_t *
   ares_htable_strvp_create_keyed(ares_htable_strvp_val_free_t val_free,
-                                 const unsigned char         *key)
+                                 const ares_htable_secret_t  *secret)
 {
-  if (key == NULL) {
+  if (secret == NULL) {
     return NULL;
   }
-  return ares_htable_strvp_create_int(val_free, key);
+  return ares_htable_strvp_create_int(val_free, secret);
 }
 
 ares_bool_t ares_htable_strvp_insert(ares_htable_strvp_t *htable,

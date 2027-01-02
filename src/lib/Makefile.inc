@@ -121,6 +121,7 @@ HHEADERS = ares_android.h			\
   include/ares_buf.h			\
   include/ares_htable_asvp.h		\
   include/ares_htable_dict.h		\
+  include/ares_htable_secret.h		\
   include/ares_htable_strvp.h		\
   include/ares_htable_szvp.h		\
   include/ares_htable_vpstr.h		\

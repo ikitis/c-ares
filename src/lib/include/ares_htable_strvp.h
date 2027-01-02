@@ -26,6 +26,8 @@
 #ifndef __ARES__HTABLE_STRVP_H
 #define __ARES__HTABLE_STRVP_H
 
+#include "ares_htable_secret.h"
+
 /*! \addtogroup ares_htable_strvp HashTable with string Key and void pointer
  * Value
  *
@@ -60,7 +62,7 @@ CARES_EXTERN void ares_htable_strvp_destroy(ares_htable_strvp_t *htable);
 /*! Create string, void pointer value hash table
  *
  *  The hash only has a weak seed.  If the keys may come from outside, like a
- * DNS name, use ares_htable_strvp_create_keyed() instead.
+ *  DNS name, use ares_htable_strvp_create_keyed() instead.
  *
  *  \param[in] val_free  Optional. Call back to free user-supplied value.  If
  *                       NULL it is expected the caller will clean up any user
@@ -70,20 +72,19 @@ CARES_EXTERN ares_htable_strvp_t *
   ares_htable_strvp_create(ares_htable_strvp_val_free_t val_free);
 
 /*! Create string, void pointer value hash table for keys that may come from
- *  outside.  Without knowing the secret key it is not feasible to pick strings
- *  that collide.
+ *  outside.  Without the secret key an attacker can't predict which strings
+ *  collide, so they can't choose colliding keys in advance.
  *
  *  \param[in] val_free  Optional. Call back to free user-supplied value.  If
  *                       NULL it is expected the caller will clean up any user
  *                       supplied values.
- *  \param[in] key       Required. Secret key of 16 bytes, normally the
- *                       htable_key of the channel.  It is copied, and varied
- *                       for each table.
+ *  \param[in] secret    Required. Secret, normally the htable_secret of the
+ *                       channel.  It is copied, and varied for each table.
  *  \return initialized hash table.  NULL if out of memory or misuse.
  */
 CARES_EXTERN ares_htable_strvp_t *
   ares_htable_strvp_create_keyed(ares_htable_strvp_val_free_t val_free,
-                                 const unsigned char         *key);
+                                 const ares_htable_secret_t  *secret);
 
 /*! Insert key/value into hash table
  *
